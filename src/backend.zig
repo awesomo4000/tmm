@@ -67,6 +67,9 @@ pub const Rename = struct {
         if (self.display) |d| d.deinit(a);
     }
 };
+/// The server option holding the list's session order: session ids, space
+/// separated, first listed first. Unset when no list is showing that server.
+pub const order_option = "@tmm_order";
 pub const Shared = struct {
     stopping: std.atomic.Value(bool) = .init(false),
     mutex: std.Io.Mutex = .init,
@@ -101,6 +104,9 @@ pub const Shared = struct {
     request: ?Request = null,
     blink: ?Request = null,
     rename: ?Rename = null,
+    /// The sessions in the order the list shows them, as space-separated
+    /// ids, for the server's `@tmm_order` option. Empty unsets it. Owned.
+    order: ?[]const u8 = null,
     pub fn renameSession(self: *Shared, io: std.Io, a: Allocator, id: []const u8, name: []const u8, create: bool, display: ?m.Client) !void {
         const owned_id = try a.dupe(u8, id);
         errdefer a.free(owned_id);
@@ -119,6 +125,16 @@ pub const Shared = struct {
         defer self.mutex.unlock(io);
         if (self.blink) |old| old.deinit(alloc);
         self.blink = request;
+        self.wake.post(io);
+    }
+    /// Publish the list's session order, for tmux key bindings that step
+    /// through sessions as the list shows them; see `order_option`.
+    pub fn publishOrder(self: *Shared, io: std.Io, alloc: Allocator, ids: []const u8) !void {
+        const owned = try alloc.dupe(u8, ids);
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (self.order) |old| alloc.free(old);
+        self.order = owned;
         self.wake.post(io);
     }
     /// Queue one notification line for the collector. Never blocks on capacity:
@@ -481,8 +497,11 @@ pub fn worker(io: std.Io, alloc: Allocator, environ: std.process.Environ, opts: 
         shared.rename = null;
         const blink = shared.blink;
         shared.blink = null;
+        const order = shared.order;
+        shared.order = null;
         shared.mutex.unlock(io);
         defer if (blink) |request| request.deinit(alloc);
+        defer if (order) |ids| alloc.free(ids);
         defer if (rename) |r| r.deinit(alloc);
         // Apply whatever the control stream reported since the last pass.
         var dropped = false;
@@ -558,6 +577,12 @@ pub fn worker(io: std.Io, alloc: Allocator, environ: std.process.Environ, opts: 
                 s.failure = reason(&server, err);
             };
         }
+        // Best effort, after everything that reports: a server that refuses
+        // the option loses the bindings that read it and nothing else.
+        if (order) |ids| _ = query(&server, if (ids.len > 0)
+            &.{ "set-option", "-s", order_option, ids }
+        else
+            &.{ "set-option", "-su", order_option }) catch {};
         if (s.valid) settle(&monitor, s, target);
         if (server.queries_lost) if (query_stream) |qs| {
             qs.close();

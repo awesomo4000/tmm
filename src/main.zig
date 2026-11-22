@@ -190,6 +190,9 @@ pub fn main(init: std.process.Init) !void {
     // The background the selected session's card fades into.
     try vx.queryColor(tty.writer(), .bg);
     var shared: backend.Shared = .{};
+    // The order last published to the server, so it is sent when it changes
+    // rather than every frame. Owned.
+    var published: ?[]const u8 = null;
     var task = try io.concurrent(runWorker, .{ io, a, init.minimal.environ, opts, &shared, &loop });
     var control_task = try io.concurrent(backend.controlWorker, .{ io, a, init.minimal.environ, opts, &shared });
     var heartbeat_task = try io.concurrent(backend.heartbeatWorker, .{ io, &shared });
@@ -204,6 +207,10 @@ pub fn main(init: std.process.Init) !void {
         task.cancel(io);
         clearShared(a, &shared);
         drain(a, &loop);
+        if (published) |p| {
+            unpublishOrder(io, a, opts);
+            a.free(p);
+        }
     }
     var snapshot: ?*backend.Snapshot = null;
     defer if (snapshot) |s| s.destroy(a);
@@ -556,6 +563,11 @@ pub fn main(init: std.process.Init) !void {
                 task.cancel(io);
                 clearShared(a, &shared);
                 drain(a, &loop);
+                if (published) |p| {
+                    unpublishOrder(io, a, opts);
+                    a.free(p);
+                    published = null;
+                }
                 if (snapshot) |s| s.destroy(a);
                 snapshot = null;
                 order.clear(a);
@@ -635,6 +647,18 @@ pub fn main(init: std.process.Init) !void {
                 rows[i + 1].key = edit.key;
                 break;
             };
+        };
+        if (snapshot) |s| if (s.valid) {
+            var ids: std.ArrayList(u8) = .empty;
+            for (rows) |row| if (row.action) |act| if (act == .session) {
+                if (ids.items.len > 0) try ids.append(fa, ' ');
+                try ids.appendSlice(fa, s.sessions[act.session].id);
+            };
+            if (published == null or !std.mem.eql(u8, published.?, ids.items)) {
+                try shared.publishOrder(io, a, ids.items);
+                if (published) |p| a.free(p);
+                published = try a.dupe(u8, ids.items);
+            }
         };
         cursor = null;
         if (keep_key) |k| for (rows, 0..) |row, i| if (row.action != null and std.mem.eql(u8, row.key, k)) {
@@ -879,9 +903,11 @@ fn clearShared(a: std.mem.Allocator, shared: *backend.Shared) void {
     if (shared.request) |r| r.deinit(a);
     if (shared.blink) |r| r.deinit(a);
     if (shared.rename) |r| r.deinit(a);
+    if (shared.order) |ids| a.free(ids);
     shared.request = null;
     shared.blink = null;
     shared.rename = null;
+    shared.order = null;
     for (shared.events.items) |line| a.free(line);
     shared.events.deinit(a);
     shared.events = .empty;
@@ -889,6 +915,14 @@ fn clearShared(a: std.mem.Allocator, shared: *backend.Shared) void {
     for (shared.output_panes.items) |pane| a.free(pane);
     shared.output_panes.deinit(a);
     shared.output_panes = .empty;
+}
+/// Take the list's order off a server it no longer shows, so bindings that
+/// read it fall back to tmux's own order. Called once the collector has
+/// stopped, so nothing publishes after it.
+fn unpublishOrder(io: std.Io, a: std.mem.Allocator, opts: tmux.ServerOptions) void {
+    var server = tmux.Server.init(a, io, opts);
+    var result = server.exec(&.{ "set-option", "-su", backend.order_option }) catch return;
+    result.deinit();
 }
 fn drain(a: std.mem.Allocator, loop: *vaxis.Loop(Event)) void {
     while (loop.tryEvent() catch null) |event| switch (event) {

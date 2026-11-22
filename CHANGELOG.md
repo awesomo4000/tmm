@@ -2,6 +2,7 @@
 
 ## 11/16/2026
 
+- Published the list's session order as the server option `@tmm_order`, and added `contrib/session-order/tmm-step.sh`, which tmux's `(` and `)` can be bound to so they step through the sessions as tmm lists them. Without tmm running the option is unset and the keys step as tmux does. Nothing is bound unless you add the binding.
 - Made the list follow the display from session to session. Switching sessions, from tmux or from tmm, used to leave the list where it was, so the current session walked off the bottom of it. It now scrolls to show the current session with the one after it and the one before, preferring the one after when the window is short. A resize does the same, where it used to leave the current session off the bottom of a shorter window.
 
 ## 11/13/2026
