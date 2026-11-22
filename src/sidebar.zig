@@ -211,6 +211,7 @@ pub fn processColor(name: []const u8) [3]u8 {
         .{ "codex", palette.codex_name },
         .{ "gemini", palette.gemini_name },
         .{ "opencode", palette.opencode_name },
+        .{ "antigravity", palette.antigravity_name },
         .{ "aider", palette.aider_name },
         .{ "omp", palette.pi_name },
         .{ "pi", palette.pi_name },

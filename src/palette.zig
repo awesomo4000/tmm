@@ -30,6 +30,7 @@ pub const periwinkle: RGB = .{ 128, 150, 222 };
 pub const lavender: RGB = .{ 176, 156, 210 };
 pub const moss: RGB = .{ 150, 186, 120 };
 pub const sand: RGB = .{ 196, 172, 118 };
+pub const dusty_rose: RGB = .{ 206, 136, 164 };
 pub const slate: RGB = .{ 176, 182, 200 };
 pub const ash: RGB = .{ 112, 118, 132 };
 
@@ -79,6 +80,7 @@ pub const claude_name = terracotta;
 pub const codex_name = steel_blue;
 pub const gemini_name = periwinkle;
 pub const opencode_name = lavender;
+pub const antigravity_name = dusty_rose;
 pub const aider_name = moss;
 pub const pi_name = sand;
 pub const process_name = slate;

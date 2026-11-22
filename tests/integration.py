@@ -13,6 +13,7 @@ import pty
 import select
 import signal
 import shlex
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -321,6 +322,34 @@ def main():
             marker = len(terminal_output[ui_fd])
             click(row_of(lambda l: 'claude' in l.split()))
             until(lambda: '○'.encode() in terminal_output[ui_fd][marker:], 'the claude completion to be acknowledged')
+            # Antigravity is found by its process name, with no hint: the
+            # pane runs a copy of bash named antigravity, which draws the
+            # screen file. The screens are trimmed from ones it drew.
+            tmux('set-option', '-pu', '-t', agent, '@agent_hint')
+            stand_in = Path(root) / 'antigravity'
+            shutil.copy(os.path.realpath(shutil.which('bash')), stand_in)
+            loop = 'old=; while :; do new=$(cat "$1"); [ "$new" != "$old" ] && printf "\\033[2J\\033[H%s\\n" "$new" && old=$new; sleep 0.05; done'
+            box = '────────────\n>\n────────────\n'
+            agy_idle = '● Ran (ls -a)\n  finished\n' + box + '? for shortcuts      auto · Gemini 4 Neon · high'
+            screen_file.write_text(agy_idle)
+            tmux('respawn-pane', '-k', '-t', agent, str(stand_in), '-c', loop, 'antigravity', str(screen_file))
+            until(lambda: agent_state()['agent'] == 'antigravity' and agent_state()['state'] == 'idle', 'the idle antigravity screen')
+            screen_file.write_text('> Say hello.\n⣟  Working...\n' + box + 'esc to cancel        auto · Gemini 4 Neon · high')
+            until(lambda: agent_state()['state'] == 'working', 'the working antigravity screen')
+            until(lambda: ui_row('antigravity')[:1] == ['●'], 'the sidebar to show antigravity working')
+            assert agent_state()['status_rule'] == 'antigravity-cancel-hint', agent_state()
+            screen_file.write_text('Run this command?\n> 1. Yes, run command\n  4. No, cancel\n'
+                                   '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command\nesc to cancel')
+            until(lambda: agent_state()['state'] == 'blocked', 'the antigravity approval')
+            until(lambda: ui_row('antigravity')[:1] == ['!'], 'the sidebar to show antigravity blocked')
+            screen_file.write_text('> Say hello.\n⣟  Running command...\n' + box + 'esc to cancel')
+            until(lambda: agent_state()['state'] == 'working', 'antigravity working after the approval')
+            marker = len(terminal_output[ui_fd])
+            screen_file.write_text(agy_idle)
+            until(lambda: '✓'.encode() in terminal_output[ui_fd][marker:], 'the antigravity completion')
+            marker = len(terminal_output[ui_fd])
+            click(row_of(lambda l: 'antigravity' in l.split()))
+            until(lambda: '○'.encode() in terminal_output[ui_fd][marker:], 'the antigravity completion to be acknowledged')
             # The heading itself is not the new-session button. Creation uses
             # an inline field, supports cancellation and duplicate-name retry,
             # and switches only the selected display into an independent session.

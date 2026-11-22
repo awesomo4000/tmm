@@ -1,5 +1,9 @@
 # Changelog
 
+## 11/22/2026
+
+- Added Antigravity (`agy`). tmm finds it by its `antigravity` process and reads its state from the status line at the bottom of its screen: working while it says `esc to cancel`, blocked while an approval or the folder trust menu is up, idle at `? for shortcuts`, with an interrupt marked. Its name has its own colour. Antigravity's hooks report nothing for an approval waiting, a refused approval, an Escape or quitting, so a hook mapping would leave a pane reading working after any of them; the screen sees all four, so there is no hook mapping for it.
+
 ## 11/16/2026
 
 - Published the list's session order as the server option `@tmm_order`, and added `contrib/session-order/tmm-step.sh`, which tmux's `(` and `)` can be bound to so they step through the sessions as tmm lists them. Without tmm running the option is unset and the keys step as tmux does. Nothing is bound unless you add the binding.

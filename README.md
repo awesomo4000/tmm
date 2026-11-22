@@ -52,7 +52,7 @@ Accents take their colour from a four-corner field (`src/aurora.zig`; every colo
 
 ## Agents
 
-Every pane appears under its session. Ordinary panes show their current command; agent panes show their agent name and status indicator. Codex and Claude status is inferred from known controls near the live bottom of the pane screen and from recognized terminal-title signals. Claude activity lines are recognized even when they omit the interrupt hint. The detector adapts selected rules from [Herdr](https://github.com/herdrdev/herdr/tree/b9ce96869e89937278d673d70ae4c135dd318469/src/detect/manifests); provenance and its Apache license are recorded in `THIRD_PARTY_NOTICES.md`.
+Every pane appears under its session. Ordinary panes show their current command; agent panes show their agent name and status indicator. Codex, Claude and Antigravity status is inferred from known controls near the live bottom of the pane screen and from recognized terminal-title signals. Claude activity lines are recognized even when they omit the interrupt hint. Antigravity's is read from the status line it keeps at the bottom of its screen: `esc to cancel` while a turn runs, `? for shortcuts` while it waits, and blocked when a `↑/↓ Navigate` menu sits above it, as an approval or the folder trust question does. The detector adapts selected rules from [Herdr](https://github.com/herdrdev/herdr/tree/b9ce96869e89937278d673d70ae4c135dd318469/src/detect/manifests); provenance and its Apache license are recorded in `THIRD_PARTY_NOTICES.md`.
 
 | Symbol | Meaning |
 | --- | --- |
@@ -64,7 +64,7 @@ Every pane appears under its session. Ordinary panes show their current command;
 
 A known working-to-idle transition produces a completion once idle has lasted a second, however often tmm looked in that time, so a pause between tool calls is not taken for a finished turn. A first observation of an already-idle process does not prove a completed turn. Explicit `@agent_state=done:<receipt>` can establish a completion immediately. A checkmark remains until clicking that agent successfully navigates to its pane. Acknowledgement applies to the exact receipt and process identity shown when clicked, so an older click cannot clear a newer completion. Outstanding completions remain visible when the pane starts another turn.
 
-The controller also reads explicit `@agent_hint`, `@agent_state`, `@agent_session_id`, and `@agent_status_text`. Nonempty explicit state overrides screen classification. Without a hint it recognizes executable names for Codex, Claude, Aider, OpenCode, and Gemini through pane process ancestry. Automatic screen classification currently supports Codex and Claude only; other agents can report explicit states.
+The controller also reads explicit `@agent_hint`, `@agent_state`, `@agent_session_id`, and `@agent_status_text`. Nonempty explicit state overrides screen classification. Without a hint it recognizes executable names for Codex, Claude, Aider, OpenCode, Gemini, and Antigravity (its `agy` command runs a program named `antigravity`) through pane process ancestry. Automatic screen classification currently supports Codex, Claude, and Antigravity; other agents can report explicit states.
 
 Agent screens are re-captured when the pane produces output. `%output` on the control stream is exact and per pane, but tmux only sends it for the session that stream is attached to, so `window_activity` covers every other session. It is reported for every window whatever any client is looking at, and rides along with the pane listing at no extra query.
 

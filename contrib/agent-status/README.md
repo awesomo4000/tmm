@@ -269,10 +269,31 @@ error cannot be produced on demand. `tests/omp_hook.py` loads the extension
 under bun, the runtime omp is built on, and replays the measured sequences
 through a stand-in for omp's extension API.
 
+## Antigravity
+
+Antigravity (`agy`) has command hooks, and they were measured the same way:
+agy 1.5.14 in a pane on a disposable tmux server, with a hook logging every
+event through a turn, an approval granted and one refused, Escape mid-turn,
+and `/exit`. There is no mapping for it here, because the events leave out
+exactly the moments a sidebar needs:
+
+- `PreToolUse` fires before an approval prompt, and nothing fires while it
+  waits, so `blocked` cannot be reported.
+- A refused approval and an Escape end the turn with no `PostToolUse` and no
+  `Stop`, and `/exit` sends nothing, so the last report would be `working`
+  long after the turn ended.
+- A `PreToolUse` hook that replies `{}` denies the tool call. A status hook
+  has to print nothing at all.
+
+The good parts, should that change: hooks inherit `$TMUX` and `$TMUX_PANE`,
+and the payload carries `hookEventName`. Meanwhile tmm reads Antigravity's
+screen instead, which shows all of those states (`src/status.zig`).
+
 ## The other agents
 
 Claude Code, Codex and omp are wired up, because they are the ones that could
-be tested end to end here. The shape transfers: `tmm-report.sh` has nothing agent
+be tested end to end here, and Antigravity is read from its screen, as above.
+The shape transfers: `tmm-report.sh` has nothing agent
 specific in it, so another agent needs only its own mapping from its own
 lifecycle events, and whatever it offers in place of hooks. The two things to
 check first for any of them are the two above — whether its hook has a

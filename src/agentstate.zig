@@ -262,7 +262,7 @@ pub fn infer(o: Observation) Inferred {
 /// whose screen is understood, and no state word outranks it.
 pub fn readsScreen(o: Observation) bool {
     if (o.state.len > 0) return false;
-    return std.mem.eql(u8, o.agent, "codex") or std.mem.eql(u8, o.agent, "claude");
+    return std.mem.eql(u8, o.agent, "codex") or std.mem.eql(u8, o.agent, "claude") or std.mem.eql(u8, o.agent, "antigravity");
 }
 
 fn sameRun(e: *const Entry, o: Observation) bool {
@@ -358,7 +358,7 @@ const Track = struct {
 };
 pub fn agentCommand(command: []const u8) ?[]const u8 {
     const name = std.fs.path.basename(command);
-    inline for (.{ "codex", "claude", "aider", "opencode", "gemini" }) |agent| {
+    inline for (.{ "codex", "claude", "aider", "opencode", "gemini", "antigravity" }) |agent| {
         if (std.mem.eql(u8, name, agent)) return agent;
     }
     return null;
