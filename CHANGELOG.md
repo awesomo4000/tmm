@@ -2,6 +2,7 @@
 
 ## 11/22/2026
 
+- Brightened Codex's name from a greyish steel blue to a sky blue.
 - Added Antigravity (`agy`). tmm finds it by its `antigravity` process and reads its state from the status line at the bottom of its screen: working while it says `esc to cancel`, blocked while an approval or the folder trust menu is up, idle at `? for shortcuts`, with an interrupt marked. Its name has its own colour. Antigravity's hooks report nothing for an approval waiting, a refused approval, an Escape or quitting, so a hook mapping would leave a pane reading working after any of them; the screen sees all four, so there is no hook mapping for it.
 
 ## 11/16/2026

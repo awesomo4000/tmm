@@ -25,7 +25,7 @@ pub const midnight_teal: RGB = .{ 20, 28, 33 };
 pub const sage: RGB = .{ 150, 206, 128 };
 pub const goldenrod: RGB = .{ 232, 198, 104 };
 pub const terracotta: RGB = .{ 204, 122, 88 };
-pub const steel_blue: RGB = .{ 120, 168, 186 };
+pub const sky_blue: RGB = .{ 88, 176, 232 };
 pub const periwinkle: RGB = .{ 128, 150, 222 };
 pub const lavender: RGB = .{ 176, 156, 210 };
 pub const moss: RGB = .{ 150, 186, 120 };
@@ -77,7 +77,7 @@ pub const help_key = sage;
 /// Process names: one per agent, muted so the status symbols stay the
 /// loudest thing on a row, and a soft slate for everything else.
 pub const claude_name = terracotta;
-pub const codex_name = steel_blue;
+pub const codex_name = sky_blue;
 pub const gemini_name = periwinkle;
 pub const opencode_name = lavender;
 pub const antigravity_name = dusty_rose;
