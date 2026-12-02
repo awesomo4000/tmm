@@ -367,15 +367,20 @@ pub const Process = struct { pid: u32, parent: u32, command: []const u8 };
 pub fn parseProcesses(a: Allocator, text: []const u8) ![]Process {
     var result: std.ArrayList(Process) = .empty;
     errdefer result.deinit(a);
+    try appendProcesses(a, &result, text);
+    return result.toOwnedSlice(a);
+}
+/// As `parseProcesses`, into a list the caller keeps and reuses. The commands
+/// are slices of `text`.
+pub fn appendProcesses(a: Allocator, list: *std.ArrayList(Process), text: []const u8) !void {
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line_text| {
         var fields = std.mem.tokenizeAny(u8, line_text, " \t");
         const pid = std.fmt.parseInt(u32, fields.next() orelse continue, 10) catch continue;
         const parent = std.fmt.parseInt(u32, fields.next() orelse continue, 10) catch continue;
         const command = std.mem.trim(u8, fields.rest(), " \t");
-        try result.append(a, .{ .pid = pid, .parent = parent, .command = command });
+        try list.append(a, .{ .pid = pid, .parent = parent, .command = command });
     }
-    return result.toOwnedSlice(a);
 }
 pub fn processAgent(processes: []const Process, root: u32) ?[]const u8 {
     return if (processAgentInfo(processes, root)) |info| info.name else null;

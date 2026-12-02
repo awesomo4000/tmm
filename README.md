@@ -12,7 +12,7 @@ Requires Zig 0.17.0 and tmux. Zig fetches libvaxis, the one dependency, from its
 
 The whole test suite (`mise run test`) also passes on Linux Mint 22.3 with tmux 3.4, and the integration suite on Ubuntu 24.04 under WSL with tmux 3.4. Linux x86-64 and ARM64 builds do not require libc. On older tmux versions without centered messages, display identification appears in the status line for five seconds. See [portability-report.md](portability-report.md) for build results on other targets.
 
-On Windows, tmm builds natively and runs against psmux 3.4, which it finds on `PATH` as `psmux` and recognises from `psmux -V`. psmux runs a server per session, so tmm polls every 500 ms there instead of following a control client, which hears only its own session, and reads each pane's directory and command every five seconds, since psmux asks Windows for them afresh on every listing. Run inside a psmux pane, tmm uses that pane's `-L` namespace. Agents are found by their hooks only: there is no `ps` to read the process table from, and psmux names a pane's shell, not what runs in it. The test suite needs Unix pseudoterminals and does not run on Windows; the psmux support was checked by hand on Windows.
+On Windows, tmm builds natively and runs against psmux 3.4, which it finds on `PATH` as `psmux` and recognises from `psmux -V`. psmux runs a server per session, so tmm polls every 500 ms there instead of following a control client, which hears only its own session, and reads each pane's directory and command every five seconds, since psmux asks Windows for them afresh on every listing. Run inside a psmux pane, tmm uses that pane's `-L` namespace. Agents are found by their hooks only: there is no `ps` to read the process table from, and psmux names a pane's shell, not what runs in it. A native Windows build of tmux can be used instead with `--tmux` (or `TMM_TMUX`): tmm treats it as tmux, since its `-V` does not name psmux, and follows it through a control client as on Unix. Against tmux 3.8, `--dump` and a control client were checked on Windows; the sidebar was not. The test suite needs Unix pseudoterminals and does not run on Windows, apart from the unit tests, which pass there; the psmux support was checked by hand on Windows.
 
 ```sh
 zig build
@@ -27,6 +27,8 @@ The default launch lists the default server and discovers other running sockets 
 ```
 
 `-L` or `-S` selects the initial server and disables automatic discovery, useful for isolated setups. Repeat `--server` or `--server-path` to add entries. Clicking a server clears the previous display target before loading its displays and sessions.
+
+`--tmux PATH` runs that tmux binary instead of the one on `PATH`, for every server; `TMM_TMUX` sets the same thing for a shell profile, and the flag wins over it. tmm tells psmux from tmux by the binary's `-V`, whatever it is called. A path that does not exist is reported by name, by `--dump` and in the sidebar.
 
 ## Navigation
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 12/02/2026
+
+- Added `--tmux PATH` and `TMM_TMUX`, which choose the tmux binary tmm runs, for every server, the control client and server discovery included. The flag wins over the variable. Until now tmm ran `tmux` from `PATH`, or `psmux` on Windows, with no way to choose, so a native Windows build of tmux could only be used by renaming it. A path that does not exist is now reported by name, as `tmm: cannot run PATH: not found` from `--dump` and in the sidebar, where it was a return trace and the bare error name.
+- Fixed a unit test that failed on Windows, which has no `false` to stand in for a tmux that refuses a command. It uses `where` there.
+- Fixed tmm reading an empty process table on FreeBSD and NetBSD. It asked `ps` for `-o pid=,ppid=,comm=`, which BSD `ps` reads as one column, `pid`, titled `,ppid=,comm=`, so no line had a parent. Everything tmm learns from processes was missing there: an agent found by its process, and a pane back at its prompt after its agent was killed, which left the row reading working. tmm now passes one `-o` per column, which every system reads the same way, and a unit test reads the real process table and checks it has parents.
+- Fixed two end-to-end tests that could hang rather than fail. `exit_clean` waited for a tmm that had not quit while no longer reading its terminal, so tmm blocked writing to it; it now kills a tmm still running after the q and reports it, and removes its directory under `/tmp`, which it used to leave behind. `quiet_attach` waited for a tmux client before closing its terminal, and on OpenBSD a client exiting with unread output waits for it to drain; it now closes the terminal first.
+
+## 12/01/2026
+
+- Fixed a Debug build growing without end: 8 GB after 30 hours, most of it pushed out to swap. Zig's safe allocator records a stack trace on every allocation and free in Debug, and the scratch space each stack walk takes came from a standard library arena that never frees. tmm now gives the standard library an allocator that frees, and a Debug build stays flat. ReleaseSafe and ReleaseFast never walked the stack and were not affected.
+- Cut the allocations made on each refresh by about nine tenths: 10,436 to 1,189 over 30 seconds with four sessions, and from over 21 MB to 5.3 MB. The model's copies of session and pane names now go in a pool that each full query empties and refills, where every name was freed and copied again each pass. The process table is read into a buffer kept from pass to pass, where a new one was grown from nothing every time, through several copies. Panes that printed are noted by number in a list kept from pass to pass, where each id was copied twice.
+- A pane that prints is no longer missed when more than 256 do so between passes, or when its id is not `%` and a number: every pane is then treated as having printed, so its screen is read rather than skipped.
+
 ## 11/22/2026
 
 - Brightened Codex's name from a greyish steel blue to a sky blue.

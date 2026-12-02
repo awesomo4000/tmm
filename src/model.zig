@@ -244,4 +244,5 @@ test {
     _ = @import("banner.zig");
     _ = @import("sidebar.zig");
     _ = @import("order.zig");
+    _ = @import("backend.zig");
 }

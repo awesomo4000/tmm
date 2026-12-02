@@ -262,7 +262,7 @@ test "a session's directory is the one most of its panes share" {
 
 /// Discover sockets only in tmux's conventional per-user directory. Custom
 /// socket paths are explicit CLI entries; never traverse arbitrary directories.
-pub fn discover(a: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, list: *std.ArrayList(Server)) !void {
+pub fn discover(a: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, tmux_bin: ?[]const u8, list: *std.ArrayList(Server)) !void {
     // No per-user socket directory to look in.
     if (builtin.os.tag == .windows) return;
     const directory = try a.print("{s}/tmux-{d}", .{ env.get("TMUX_TMPDIR") orelse "/tmp", std.posix.system.getuid() });
@@ -272,7 +272,7 @@ pub fn discover(a: std.mem.Allocator, io: std.Io, env: *const std.process.Enviro
     while (try iterator.next(io)) |entry| {
         if (entry.kind != .unix_domain_socket or std.mem.eql(u8, entry.name, "default")) continue;
         const path = try std.fs.path.join(a, &.{ directory, entry.name });
-        var connection = backend.Connection.init(a, io, .{ .socket_path = path });
+        var connection = backend.Connection.init(a, io, .{ .socket_path = path, .tmux_bin = tmux_bin });
         var result = connection.server.exec(&.{"list-sessions"}) catch continue;
         defer result.deinit();
         if (!result.success()) continue;

@@ -79,7 +79,7 @@ pub const Shared = struct {
     /// Pane ids that emitted output, forwarded as ids rather than whole
     /// `%output` lines: the payload can be large and only the id is needed to
     /// decide whether that pane's agent status must be re-captured.
-    output_panes: std.ArrayList([]u8) = .empty,
+    output_panes: istate.PaneMarks = .{},
 
     /// Set when a line could not be queued. Losing an event means the
     /// incremental model cannot be trusted, so the collector escalates to a
@@ -174,25 +174,19 @@ pub const Shared = struct {
         };
     }
 
-    /// Note that a pane emitted output. Deduplicated and capped; dropping one
-    /// only costs a skipped capture, which the sample budget then covers.
+    /// Note that a pane emitted output. Deduplicated; a mark that cannot be
+    /// kept marks every pane, which costs captures rather than missing one.
     pub fn pushOutputPane(self: *Shared, io: std.Io, alloc: Allocator, pane: []const u8) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        for (self.output_panes.items) |p| if (std.mem.eql(u8, p, pane)) return;
-        if (self.output_panes.items.len >= 256) return;
-        const copy = alloc.dupe(u8, pane) catch return;
-        self.output_panes.append(alloc, copy) catch alloc.free(copy);
+        self.output_panes.mark(alloc, pane);
     }
 
-    pub fn takeOutputPanes(self: *Shared, io: std.Io, alloc: Allocator) []const []u8 {
+    /// Hand the marks to the model and empty them, keeping their memory.
+    pub fn takeOutputPanes(self: *Shared, io: std.Io, model: *istate.State) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        return self.output_panes.toOwnedSlice(alloc) catch blk: {
-            for (self.output_panes.items) |p| alloc.free(p);
-            self.output_panes.clearRetainingCapacity();
-            break :blk &.{};
-        };
+        model.noteOutput(&self.output_panes);
     }
 
     pub fn send(self: *Shared, io: std.Io, alloc: Allocator, request: Request) void {
@@ -301,13 +295,13 @@ pub fn clients(server: *Connection, alloc: Allocator) ![]m.Client {
     return result.toOwnedSlice(alloc);
 }
 pub fn collect(server: *Connection, snapshot: *Snapshot, target: ?Request) !void {
-    return collectWithCache(server, snapshot, target, null, null, null);
+    return collectWithCache(server, snapshot, target, null, null, null, null);
 }
 
 /// As `collect`, but with agent state kept across passes in `monitor`, which
 /// also spares a screen read for a pane that emitted no output: those reads
 /// are where most of a pass's queries go.
-pub fn collectWithCache(server: *Connection, snapshot: *Snapshot, target: ?Request, monitor: ?*agentstate.Monitor, model: ?*istate.State, pane_processes: ?*ProcessCache) !void {
+pub fn collectWithCache(server: *Connection, snapshot: *Snapshot, target: ?Request, monitor: ?*agentstate.Monitor, model: ?*istate.State, pane_processes: ?*ProcessCache, process_table: ?*ProcessTable) !void {
     const a = snapshot.arena.allocator();
     snapshot.clients = try clients(server, a);
     if (target) |t| {
@@ -358,15 +352,9 @@ pub fn collectWithCache(server: *Connection, snapshot: *Snapshot, target: ?Reque
     snapshot.panes = try a.alloc(m.Pane, pane_rows.len);
     for (pane_rows, snapshot.panes) |r, *p| p.* = .{ .session = r[0], .window = r[1], .id = r[2], .cwd = r[3], .command = r[4], .agent = r[5], .state = r[6], .status = r[7], .activity = r[10], .reported = r[11] };
     // One process table per refresh, never a shell command or pane-output scrape.
-    const process_result = std.process.run(a, server.server.io, .{
-        .argv = &.{ "ps", "-axo", "pid=,ppid=,comm=" },
-        .stdout_limit = .limited(10 * 1024 * 1024),
-    }) catch null;
-    var processes: []const agentstate.Process = &.{};
-    if (process_result) |result| {
-        if (result.term == .exited and result.term.exited == 0)
-            processes = try agentstate.parseProcesses(a, result.stdout);
-    }
+    var one_off: ProcessTable = .init(a);
+    const table = process_table orelse &one_off;
+    const processes = table.read(server.server.io) catch &.{};
     for (snapshot.clients) |*client| {
         const pid = std.fmt.parseInt(u32, client.pid, 10) catch continue;
         client.terminal = m.terminalOwner(processes, pid);
@@ -482,6 +470,8 @@ pub fn worker(io: std.Io, alloc: Allocator, environ: std.process.Environ, opts: 
     defer model.deinit();
     var processes = ProcessCache.init(alloc);
     defer processes.deinit();
+    var process_table = ProcessTable.init(alloc);
+    defer process_table.deinit();
     const reconcile_log = environ.getAlloc(alloc, "TMM_RECONCILE_LOG") catch null;
     defer if (reconcile_log) |path| alloc.free(path);
     const query_log = environ.getAlloc(alloc, "TMM_QUERY_LOG") catch null;
@@ -523,12 +513,7 @@ pub fn worker(io: std.Io, alloc: Allocator, environ: std.process.Environ, opts: 
         // against the query would be comparing two different moments.
         const seq_before_query = shared.event_seq.load(.acquire);
 
-        const emitted = shared.takeOutputPanes(io, alloc);
-        for (emitted) |pane| {
-            model.noteOutput(pane) catch {};
-            alloc.free(pane);
-        }
-        if (emitted.len > 0) alloc.free(emitted);
+        shared.takeOutputPanes(io, &model);
 
         const s = alloc.create(Snapshot) catch return;
         s.* = .{ .arena = .init(alloc) };
@@ -568,7 +553,7 @@ pub fn worker(io: std.Io, alloc: Allocator, environ: std.process.Environ, opts: 
         if (rename) |r| if (r.create and s.rename_result.?.success) {
             if (target) |t| collect_target = .{ .client = t.client };
         };
-        collectWithCache(&server, s, collect_target, &monitor, &model, &processes) catch |err| {
+        collectWithCache(&server, s, collect_target, &monitor, &model, &processes, &process_table) catch |err| {
             s.failure = reason(&server, err);
         };
         if (rename_failure) |failure| s.failure = failure;
@@ -699,6 +684,51 @@ fn paneRows(server: *Connection, a: Allocator, cache: ?*ProcessCache) ![][pane_f
     return rows;
 }
 
+/// The machine's process table, read once a pass. The text and its rows are
+/// kept and overwritten rather than freed: a busy machine's table runs to
+/// tens of kilobytes, and a fresh buffer would be grown from nothing, through
+/// several copies, on every pass.
+pub const ProcessTable = struct {
+    alloc: Allocator,
+    text: std.ArrayList(u8) = .empty,
+    rows: std.ArrayList(agentstate.Process) = .empty,
+
+    pub fn init(alloc: Allocator) ProcessTable {
+        return .{ .alloc = alloc };
+    }
+
+    pub fn deinit(self: *ProcessTable) void {
+        self.text.deinit(self.alloc);
+        self.rows.deinit(self.alloc);
+    }
+
+    /// One `-o` per column: BSD ps reads everything after the first `=` as
+    /// that column's header, so `pid=,ppid=,comm=` there is a single column.
+    const ps_argv = [_][]const u8{ "ps", "-ax", "-o", "pid=", "-o", "ppid=", "-o", "comm=" };
+
+    /// The rows, which point into the text, stay valid until the next read.
+    /// Nothing in a snapshot may keep a slice of them.
+    fn read(self: *ProcessTable, io: std.Io) ![]const agentstate.Process {
+        self.text.clearRetainingCapacity();
+        self.rows.clearRetainingCapacity();
+        var child = try std.process.spawn(io, .{
+            .argv = &ps_argv,
+            .stdin = .ignore,
+            .stdout = .pipe,
+            .stderr = .ignore,
+        });
+        defer child.kill(io);
+        var buffer: [4096]u8 = undefined;
+        var reader = child.stdout.?.readerStreaming(io, &buffer);
+        reader.interface.appendRemaining(self.alloc, &self.text, .limited(10 * 1024 * 1024)) catch
+            return error.ProcessListFailed;
+        const term = try child.wait(io);
+        if (term != .exited or term.exited != 0) return error.ProcessListFailed;
+        try agentstate.appendProcesses(self.alloc, &self.rows, self.text.items);
+        return self.rows.items;
+    }
+};
+
 /// Each pane's working directory and command, kept between reads, for psmux
 /// only. psmux works both out by asking Windows about the pane's process each
 /// time it is listed, and at a 500 ms poll that was almost all the CPU its
@@ -767,6 +797,9 @@ pub const ProcessCache = struct {
 /// error name instead.
 fn reason(server: *Connection, err: anyerror) []const u8 {
     if (server.diagnostic) |d| return d;
+    // Named, since it may be a path typed into --tmux or TMM_TMUX.
+    if (err == error.TmuxNotFound)
+        return server.server.allocator.print("Cannot run {s}: not found", .{tmux.binary(server.server.options)}) catch "tmux not found";
     return lostServer(err) orelse @errorName(err);
 }
 
@@ -936,4 +969,21 @@ fn flashDisplay(server: *Connection, client: m.Client) !void {
         _ = try query(server, &.{ "display-message", "-c", client.name, "-d", "5000", "-N", "-l", message });
         return;
     };
+}
+
+test "the process table has a row per process, with its parent" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    var table = ProcessTable.init(std.testing.allocator);
+    defer table.deinit();
+    const rows = try table.read(std.testing.io);
+    // init, and something it started: a ps that ran its columns together
+    // into one, as BSD ps does with `pid=,ppid=`, gives no rows at all.
+    var init_found = false;
+    var children: usize = 0;
+    for (rows) |row| {
+        if (row.pid == 1) init_found = true;
+        if (row.parent == 1) children += 1;
+    }
+    try std.testing.expect(init_found);
+    try std.testing.expect(children > 0);
 }

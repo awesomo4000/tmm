@@ -38,6 +38,11 @@ pub const ServerOptions = struct {
 /// The tmux on Windows is psmux, which installs no `tmux` by default.
 pub const default_bin = if (builtin.os.tag == .windows) "psmux" else "tmux";
 
+/// The tmux these options run: the one chosen, or `default_bin` on PATH.
+pub fn binary(opts: ServerOptions) []const u8 {
+    return opts.tmux_bin orelse default_bin;
+}
+
 /// Output beyond this is an error rather than an unbounded allocation.
 const output_limit = 10 * 1024 * 1024;
 
@@ -47,7 +52,7 @@ pub fn argv(a: Allocator, opts: ServerOptions, args: []const []const u8) ![]cons
     var list: std.ArrayList([]const u8) = .empty;
     errdefer list.deinit(a);
     try list.ensureTotalCapacity(a, 3 + args.len);
-    list.appendAssumeCapacity(opts.tmux_bin orelse default_bin);
+    list.appendAssumeCapacity(binary(opts));
     if (opts.socket_path) |path| {
         list.appendSliceAssumeCapacity(&.{ "-S", path });
     } else if (opts.socket_name) |name| {
@@ -169,9 +174,11 @@ test "a missing binary is TmuxNotFound, and a refused command is a result" {
     var missing = Server.init(a, std.testing.io, .{ .tmux_bin = "/nonexistent/tmm-test/tmux" });
     try std.testing.expectError(error.TmuxNotFound, missing.exec(&.{"ls"}));
 
-    // `false` stands in for a tmux that runs and refuses: exit code 1.
-    var refusing = Server.init(a, std.testing.io, .{ .tmux_bin = "false" });
-    var result = try refusing.exec(&.{"ls"});
+    // A tmux that runs and refuses, exit code 1, played by `false`, or on
+    // Windows, which has no `false`, by `where` failing to find a name.
+    const windows = @import("builtin").os.tag == .windows;
+    var refusing = Server.init(a, std.testing.io, .{ .tmux_bin = if (windows) "where" else "false" });
+    var result = try refusing.exec(&.{if (windows) "tmm-test-no-such-program" else "ls"});
     defer result.deinit();
     try std.testing.expect(!result.success());
 }

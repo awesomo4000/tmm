@@ -92,13 +92,16 @@ def stop(child):
         except ProcessLookupError:
             break
         time.sleep(0.1)
+    # Close the terminal before waiting: a process exiting with output nobody
+    # read waits for it to drain on some systems, so it would never be reaped.
+    if len(child) > 2:
+        child[2].set()
+        time.sleep(0.1)
+    os.close(fd)
     try:
         os.waitpid(pid, 0)
     except ChildProcessError:
         pass
-    if len(child) > 2:
-        child[2].set()
-    os.close(fd)
 
 
 def main():

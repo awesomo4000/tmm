@@ -19,6 +19,16 @@ pub const panic = std.debug.FullPanic(struct {
     }
 }.call);
 pub const std_options: std.Options = .{ .log_level = .err };
+/// Where the standard library keeps what it needs to walk a stack. The
+/// default is an arena that never frees, and the safe allocator walks the
+/// stack on every allocation and free in a Debug build, so the scratch space
+/// each walk asks for and gives back would pile up for the life of the run:
+/// gigabytes overnight. An allocator that really frees keeps it flat.
+pub const debug = struct {
+    pub fn getDebugInfoAllocator() std.mem.Allocator {
+        return std.heap.smp_allocator;
+    }
+};
 const new_button_col = 11; // "sessions" plus three spaces
 const new_button_text = "[new]";
 /// Puts the sessions back in the server's order, which is the order tmux's
@@ -70,6 +80,8 @@ const help =
     \\1-9 and 0 switch it to the first ten sessions as listed. ? lists the keys.
     \\Click a server, display, session, or agent. b blinks the display. q exits.
     \\--dump prints a read-only JSON snapshot without opening the terminal UI.
+    \\--tmux PATH runs that tmux binary, as does TMM_TMUX; the default is
+    \\tmux on PATH, or psmux on Windows.
     \\
 ;
 pub fn main(init: std.process.Init) !void {
@@ -114,6 +126,8 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, arg, "--server-path")) {
             const path = args.next() orelse return error.MissingSocketPath;
             try servers.append(ca, .{ .name = std.fs.path.basename(path), .options = .{ .socket_path = path } });
+        } else if (std.mem.eql(u8, arg, "--tmux")) {
+            opts.tmux_bin = args.next() orelse return error.MissingTmuxPath;
         } else if (std.mem.eql(u8, arg, "--label")) {
             label = args.next() orelse return error.MissingLabel;
         } else {
@@ -138,6 +152,11 @@ pub fn main(init: std.process.Init) !void {
         }
     }
     if (opts.socket_name != null and opts.socket_path != null) return error.ConflictingSocketSelectors;
+    // The flag wins over the environment, which is for setting it once in a
+    // shell profile. An empty value is no choice at all.
+    if (opts.tmux_bin == null) if (init.environ_map.get("TMM_TMUX")) |bin| {
+        if (bin.len > 0) opts.tmux_bin = bin;
+    };
     opts.kind = kind: {
         var probe = tmux.Server.init(a, io, opts);
         break :kind probe.kind();
@@ -159,7 +178,16 @@ pub fn main(init: std.process.Init) !void {
         var snapshot: backend.Snapshot = .{ .arena = .init(a) };
         defer snapshot.arena.deinit();
         var server = backend.Connection.init(snapshot.arena.allocator(), io, opts);
-        try backend.collect(&server, &snapshot, null);
+        backend.collect(&server, &snapshot, null) catch |err| {
+            // A path typed into --tmux or TMM_TMUX is easy to get wrong, and
+            // a return trace under it reads as a crash in tmm.
+            if (err != error.TmuxNotFound) return err;
+            var buf: [512]u8 = undefined;
+            var out = std.Io.File.stderr().writerStreaming(io, &buf);
+            try out.interface.print("tmm: cannot run {s}: not found\n", .{tmux.binary(opts)});
+            try out.interface.flush();
+            std.process.exit(1);
+        };
         var buf: [4096]u8 = undefined;
         var out = std.Io.File.stdout().writerStreaming(io, &buf);
         try std.json.Stringify.value(.{ .clients = snapshot.clients, .sessions = snapshot.sessions, .panes = snapshot.panes }, .{ .whitespace = .indent_2 }, &out.interface);
@@ -169,10 +197,11 @@ pub fn main(init: std.process.Init) !void {
     }
     try servers.insert(ca, 0, .{ .name = opts.socket_name orelse if (opts.socket_path) |path| std.fs.path.basename(path) else "default", .options = opts });
     if (opts.socket_name == null and opts.socket_path == null)
-        try sidebar.discover(ca, io, init.environ_map, &servers);
+        try sidebar.discover(ca, io, init.environ_map, opts.tmux_bin, &servers);
     for (servers.items) |*s| {
         s.options.kind = opts.kind;
         s.options.environ_map = opts.environ_map;
+        s.options.tmux_bin = opts.tmux_bin;
     }
     var tty_buf: [4096]u8 = undefined;
     var tty = try vaxis.Tty.init(io, &tty_buf);
@@ -912,9 +941,8 @@ fn clearShared(a: std.mem.Allocator, shared: *backend.Shared) void {
     shared.events.deinit(a);
     shared.events = .empty;
     shared.events_dropped = false;
-    for (shared.output_panes.items) |pane| a.free(pane);
     shared.output_panes.deinit(a);
-    shared.output_panes = .empty;
+    shared.output_panes = .{};
 }
 /// Take the list's order off a server it no longer shows, so bindings that
 /// read it fall back to tmux's own order. Called once the collector has

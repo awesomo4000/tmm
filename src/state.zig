@@ -17,8 +17,10 @@
 //! Nothing here performs IO; it is pure state plus a dirty set, so it is
 //! unit-testable. `reconcile.zig` checks the result against a full query.
 //!
-//! Strings are owned by this module and freed on `deinit` or on removal, so
-//! callers may hand it borrowed event slices.
+//! Strings are copied into a pool owned by this module, so callers may hand
+//! it borrowed event slices. The pool is emptied by each `adopt` and reused,
+//! since a full query brings the same names back pass after pass. What an
+//! event replaces or removes in between stays in the pool until then.
 
 const std = @import("std");
 const control = @import("control.zig");
@@ -27,6 +29,8 @@ const Allocator = std.mem.Allocator;
 
 pub const State = struct {
     alloc: Allocator,
+    /// Every session, pane and dirty-set string. Reset, not freed, by `adopt`.
+    strings: std.heap.ArenaAllocator,
     sessions: std.ArrayList(m.Session) = .empty,
     panes: std.ArrayList(m.Pane) = .empty,
 
@@ -41,47 +45,33 @@ pub const State = struct {
     /// Pane ids that produced output since `clearOutput`. A pane that emitted
     /// nothing cannot have changed its screen, so its agent status need not be
     /// re-captured — which is where most of each pass's tmux queries go.
-    output_panes: std.ArrayList([]const u8) = .empty,
+    output_panes: PaneMarks = .{},
 
     pub fn init(alloc: Allocator) State {
-        return .{ .alloc = alloc };
+        return .{ .alloc = alloc, .strings = .init(alloc) };
     }
 
     pub fn deinit(self: *State) void {
-        for (self.sessions.items) |s| self.freeSession(s);
         self.sessions.deinit(self.alloc);
-        for (self.panes.items) |p| self.freePane(p);
         self.panes.deinit(self.alloc);
-        for (self.dirty_windows.items) |w| self.alloc.free(w);
         self.dirty_windows.deinit(self.alloc);
-        for (self.dirty_sessions.items) |s| self.alloc.free(s);
         self.dirty_sessions.deinit(self.alloc);
-        for (self.output_panes.items) |p| self.alloc.free(p);
+        self.strings.deinit();
         self.output_panes.deinit(self.alloc);
     }
 
-    fn freeSession(self: *State, s: m.Session) void {
-        self.alloc.free(s.id);
-        self.alloc.free(s.name);
-        self.alloc.free(s.path);
-    }
-
-    fn freePane(self: *State, p: m.Pane) void {
-        self.alloc.free(p.session);
-        self.alloc.free(p.window);
-        self.alloc.free(p.id);
-        self.alloc.free(p.cwd);
-        self.alloc.free(p.command);
+    fn copy(self: *State, text: []const u8) ![]const u8 {
+        return self.strings.allocator().dupe(u8, text);
     }
 
     fn markWindow(self: *State, id: []const u8) !void {
         for (self.dirty_windows.items) |w| if (std.mem.eql(u8, w, id)) return;
-        try self.dirty_windows.append(self.alloc, try self.alloc.dupe(u8, id));
+        try self.dirty_windows.append(self.alloc, try self.copy(id));
     }
 
     fn markSession(self: *State, id: []const u8) !void {
         for (self.dirty_sessions.items) |s| if (std.mem.eql(u8, s, id)) return;
-        try self.dirty_sessions.append(self.alloc, try self.alloc.dupe(u8, id));
+        try self.dirty_sessions.append(self.alloc, try self.copy(id));
     }
 
     /// Apply one control-mode event. Returns true when the caller should
@@ -99,9 +89,7 @@ pub const State = struct {
             .session_renamed => |x| {
                 for (self.sessions.items) |*s| {
                     if (!std.mem.eql(u8, s.id, x.session)) continue;
-                    const name = try self.alloc.dupe(u8, x.name);
-                    self.alloc.free(s.name);
-                    s.name = name;
+                    s.name = try self.copy(x.name);
                     return true;
                 }
                 try self.markSession(x.session);
@@ -114,7 +102,7 @@ pub const State = struct {
                 var removed = false;
                 while (i < self.panes.items.len) {
                     if (std.mem.eql(u8, self.panes.items[i].window, id)) {
-                        self.freePane(self.panes.orderedRemove(i));
+                        _ = self.panes.orderedRemove(i);
                         removed = true;
                         continue;
                     }
@@ -160,11 +148,11 @@ pub const State = struct {
             // screen moved, which is what decides whether its agent status
             // needs re-capturing.
             .output => |o| {
-                try self.markOutput(o.pane);
+                self.output_panes.mark(self.alloc, o.pane);
                 return false;
             },
             .extended_output => |o| {
-                try self.markOutput(o.pane);
+                self.output_panes.mark(self.alloc, o.pane);
                 return false;
             },
 
@@ -177,26 +165,25 @@ pub const State = struct {
 
     /// Replace everything from a full query and clear all dirt.
     pub fn adopt(self: *State, sessions: []const m.Session, panes: []const m.Pane) !void {
-        for (self.sessions.items) |s| self.freeSession(s);
         self.sessions.clearRetainingCapacity();
-        for (self.panes.items) |p| self.freePane(p);
         self.panes.clearRetainingCapacity();
-        for (self.dirty_windows.items) |w| self.alloc.free(w);
         self.dirty_windows.clearRetainingCapacity();
-        for (self.dirty_sessions.items) |s| self.alloc.free(s);
         self.dirty_sessions.clearRetainingCapacity();
+        // Nothing points into the pool any more, so its memory can be reused
+        // for the copies below instead of returned and asked for again.
+        _ = self.strings.reset(.retain_capacity);
 
         for (sessions) |s| try self.sessions.append(self.alloc, .{
-            .id = try self.alloc.dupe(u8, s.id),
-            .name = try self.alloc.dupe(u8, s.name),
-            .path = try self.alloc.dupe(u8, s.path),
+            .id = try self.copy(s.id),
+            .name = try self.copy(s.name),
+            .path = try self.copy(s.path),
         });
         for (panes) |p| try self.panes.append(self.alloc, .{
-            .session = try self.alloc.dupe(u8, p.session),
-            .window = try self.alloc.dupe(u8, p.window),
-            .id = try self.alloc.dupe(u8, p.id),
-            .cwd = try self.alloc.dupe(u8, p.cwd),
-            .command = try self.alloc.dupe(u8, p.command),
+            .session = try self.copy(p.session),
+            .window = try self.copy(p.window),
+            .id = try self.copy(p.id),
+            .cwd = try self.copy(p.cwd),
+            .command = try self.copy(p.command),
             .agent = p.agent,
             .state = p.state,
             .status = p.status,
@@ -204,32 +191,78 @@ pub const State = struct {
         self.needs_full = false;
     }
 
-    fn markOutput(self: *State, pane: []const u8) !void {
-        for (self.output_panes.items) |p| if (std.mem.eql(u8, p, pane)) return;
-        try self.output_panes.append(self.alloc, try self.alloc.dupe(u8, pane));
-    }
-
-    /// Record that a pane emitted output. Public because the control reader
-    /// runs in another task and forwards pane ids rather than payloads.
-    pub fn noteOutput(self: *State, pane: []const u8) !void {
-        return self.markOutput(pane);
+    /// Take the marks the control reader collected. It runs in another task
+    /// and forwards pane ids rather than payloads.
+    pub fn noteOutput(self: *State, marks: *PaneMarks) void {
+        self.output_panes.merge(self.alloc, marks);
     }
 
     pub fn hadOutput(self: *const State, pane: []const u8) bool {
-        for (self.output_panes.items) |p| if (std.mem.eql(u8, p, pane)) return true;
-        return false;
+        return self.output_panes.has(pane);
     }
 
     /// Called once a pass has consumed the output marks.
     pub fn clearOutput(self: *State) void {
-        for (self.output_panes.items) |p| self.alloc.free(p);
-        self.output_panes.clearRetainingCapacity();
+        self.output_panes.clear();
     }
 
     pub fn isDirty(self: *const State) bool {
         return self.needs_full or
             self.dirty_windows.items.len > 0 or
             self.dirty_sessions.items.len > 0;
+    }
+};
+
+/// A set of pane ids, kept as their numbers (`%12` is 12) in a list that is
+/// cleared rather than freed: panes print constantly, and after the first
+/// passes marking them costs no allocation at all.
+pub const PaneMarks = struct {
+    ids: std.ArrayList(u32) = .empty,
+    /// Every pane counts as marked. Set when an id is not `%` and a number,
+    /// or could not be recorded: a missing mark would skip a screen read that
+    /// was needed, while an extra one only costs a read.
+    all: bool = false,
+
+    pub fn deinit(self: *PaneMarks, alloc: Allocator) void {
+        self.ids.deinit(alloc);
+    }
+
+    fn number(pane: []const u8) ?u32 {
+        if (pane.len < 2 or pane[0] != '%') return null;
+        return std.fmt.parseInt(u32, pane[1..], 10) catch null;
+    }
+
+    pub fn mark(self: *PaneMarks, alloc: Allocator, pane: []const u8) void {
+        const id = number(pane) orelse {
+            self.all = true;
+            return;
+        };
+        self.add(alloc, id);
+    }
+
+    fn add(self: *PaneMarks, alloc: Allocator, id: u32) void {
+        if (std.mem.indexOfScalar(u32, self.ids.items, id) != null) return;
+        self.ids.append(alloc, id) catch {
+            self.all = true;
+        };
+    }
+
+    pub fn has(self: *const PaneMarks, pane: []const u8) bool {
+        if (self.all) return true;
+        const id = number(pane) orelse return true;
+        return std.mem.indexOfScalar(u32, self.ids.items, id) != null;
+    }
+
+    /// Move `other`'s marks into this set and empty it, keeping its memory.
+    pub fn merge(self: *PaneMarks, alloc: Allocator, other: *PaneMarks) void {
+        if (other.all) self.all = true;
+        for (other.ids.items) |id| self.add(alloc, id);
+        other.clear();
+    }
+
+    pub fn clear(self: *PaneMarks) void {
+        self.ids.clearRetainingCapacity();
+        self.all = false;
     }
 };
 
@@ -324,7 +357,29 @@ test "repeated output from one pane records it once" {
     defer st.deinit();
     try st.adopt(&.{}, &.{});
     for (0..5) |_| _ = try st.apply(.{ .output = .{ .pane = "%1", .escaped = "x" } });
-    try testing.expectEqual(@as(usize, 1), st.output_panes.items.len);
+    try testing.expectEqual(@as(usize, 1), st.output_panes.ids.items.len);
+}
+
+test "a pane id that is not a number marks every pane rather than none" {
+    var st = State.init(testing.allocator);
+    defer st.deinit();
+    _ = try st.apply(.{ .output = .{ .pane = "odd", .escaped = "x" } });
+    try testing.expect(st.hadOutput("%7"));
+    st.clearOutput();
+    try testing.expect(!st.hadOutput("%7"));
+}
+
+test "marks forwarded from the control reader are moved, not copied" {
+    var st = State.init(testing.allocator);
+    defer st.deinit();
+    var forwarded: PaneMarks = .{};
+    defer forwarded.deinit(testing.allocator);
+    forwarded.mark(testing.allocator, "%3");
+    forwarded.mark(testing.allocator, "%3");
+    st.noteOutput(&forwarded);
+    try testing.expect(st.hadOutput("%3"));
+    try testing.expect(!st.hadOutput("%4"));
+    try testing.expectEqual(@as(usize, 0), forwarded.ids.items.len);
 }
 
 test "sessions-changed and exit escalate to a full query" {

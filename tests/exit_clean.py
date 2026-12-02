@@ -26,6 +26,8 @@ import os
 import pty
 import re
 import select
+import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -69,12 +71,15 @@ def main():
     time.sleep(1.0)
     try:
         failures = []
-        count, sites = run(root, 1.0)
+        count, sites, exited = run(root, 1.0)
+        if not exited:
+            failures.append('tmm did not exit on q')
         if count:
             failures.append('%d leak report(s) at %s'
                             % (count, ', '.join(sorted(sites))))
     finally:
         subprocess.run(['tmux', '-L', 'noisy', 'kill-server'], capture_output=True, env=env)
+        shutil.rmtree(root, ignore_errors=True)
     if failures:
         raise SystemExit('tmm leaked at exit:\n  ' + '\n  '.join(failures))
     print('ok: tmm exits without leaking the queues the control worker filled')
@@ -110,17 +115,27 @@ def run(root, delay):
         if not asked and time.monotonic() - start > delay:
             os.write(fd, b'q')
             asked = True
+    # A tmm that ignored the q is still running, and with nobody reading its
+    # terminal it blocks writing to it, so waiting for it would never end.
+    exited = False
     try:
-        os.waitpid(pid, 0)
-    except ChildProcessError:
-        pass
+        deadline = time.monotonic() + 2
+        while not exited and time.monotonic() < deadline:
+            exited = os.waitpid(pid, os.WNOHANG)[0] == pid
+            if not exited:
+                time.sleep(0.05)
+        if not exited:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+    except (ChildProcessError, ProcessLookupError):
+        exited = True
     try:
         os.close(fd)
     except OSError:
         pass
     blob = bytes(out)
     sites = collections.Counter(m.decode() for m in re.findall(rb'src/[^:]*\.zig:\d+', blob))
-    return blob.count(b'leaked:'), set(sites)
+    return blob.count(b'leaked:'), set(sites), exited
 
 
 if __name__ == '__main__':
