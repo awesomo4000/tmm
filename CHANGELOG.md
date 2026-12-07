@@ -6,6 +6,7 @@
 - Fixed a unit test that failed on Windows, which has no `false` to stand in for a tmux that refuses a command. It uses `where` there.
 - Fixed tmm reading an empty process table on FreeBSD and NetBSD. It asked `ps` for `-o pid=,ppid=,comm=`, which BSD `ps` reads as one column, `pid`, titled `,ppid=,comm=`, so no line had a parent. Everything tmm learns from processes was missing there: an agent found by its process, and a pane back at its prompt after its agent was killed, which left the row reading working. tmm now passes one `-o` per column, which every system reads the same way, and a unit test reads the real process table and checks it has parents.
 - Fixed two end-to-end tests that could hang rather than fail. `exit_clean` waited for a tmm that had not quit while no longer reading its terminal, so tmm blocked writing to it; it now kills a tmm still running after the q and reports it, and removes its directory under `/tmp`, which it used to leave behind. `quiet_attach` waited for a tmux client before closing its terminal, and on OpenBSD a client exiting with unread output waits for it to drain; it now closes the terminal first.
+- Fixed the integration test quitting tmm before tmm could hear it. Its repeated-shutdown step sent `q` 50 ms to 1.1 s after launch, but tmm discards input typed before it puts the terminal in raw mode, as vaxis flushes it then. On OpenBSD that takes about 47 ms, so the 50 ms `q` was often lost and the test failed with the UI still running. The delays now count from tmm's first output.
 
 ## 12/01/2026
 

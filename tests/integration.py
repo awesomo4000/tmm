@@ -417,8 +417,14 @@ def main():
             close_ui(ui_pid, ui_fd)
             # Exit at different points in the polling cycle. Cancellation may
             # be consumed inside a query; the explicit stop flag must still win.
+            # The delay counts from tmm's first output, not its launch: until
+            # it has put the terminal in raw mode, which discards input not yet
+            # read, a q is typeahead that never arrives. On a slow machine
+            # that takes most of the shortest delay.
             for delay in (0.05, 0.12, 0.25, 0.4, 0.55, 0.7, 0.9, 1.1):
                 ui_pid, ui_fd = terminal([str(BINARY), '-S', socket])
+                terminal_output.pop(ui_fd, None)  # a closed terminal's, if the fd is reused
+                until(lambda: len(terminal_output.get(ui_fd, b'')) > 0, 'tmm to start')
                 pump(delay)
                 close_ui(ui_pid, ui_fd)
             print('PASS: repeated shutdown, live status/completion/acknowledgement, inline create/rename/cancel/duplicate retry, sidebar, shell and agent pane navigation, client isolation, hover/click/scroll, blink, framing, rename, disconnect, server switching, query failure, exit')
