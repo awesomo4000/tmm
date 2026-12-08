@@ -1,5 +1,9 @@
 # Changelog
 
+## 12/08/2026
+
+- Made a cross build install to `zig-out/<os>-<arch>`, such as `zig-out/linux-x86_64`, leaving `zig-out/bin` to the build for the machine it runs on. Every target used to install to `zig-out/bin`, so a build for Linux or Windows replaced the native `tmm` the end-to-end tests run, or left a `tmm.exe` beside it. A target counts as native when its system, CPU architecture and ABI match the host's, however it is spelled.
+
 ## 12/02/2026
 
 - Added `--tmux PATH` and `TMM_TMUX`, which choose the tmux binary tmm runs, for every server, the control client and server discovery included. The flag wins over the variable. Until now tmm ran `tmux` from `PATH`, or `psmux` on Windows, with no way to choose, so a native Windows build of tmux could only be used by renaming it. A path that does not exist is now reported by name, as `tmm: cannot run PATH: not found` from `--dump` and in the sidebar, where it was a return trace and the bare error name.

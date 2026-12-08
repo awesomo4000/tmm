@@ -19,6 +19,14 @@ zig build
 ./zig-out/bin/tmm
 ```
 
+`zig-out/bin` holds only a build for the machine you are on. A build for another system goes to `zig-out/<os>-<arch>`, so it replaces neither that nor a build for a third:
+
+```sh
+zig build -Dtarget=x86_64-linux     # zig-out/linux-x86_64/tmm
+zig build -Dtarget=aarch64-freebsd  # zig-out/freebsd-aarch64/tmm
+zig build -Dtarget=x86_64-windows   # zig-out/windows-x86_64/tmm.exe
+```
+
 The default launch lists the default server and discovers other running sockets in `$TMUX_TMPDIR/tmux-UID`, or `/tmp/tmux-UID`. Discovery happens at startup. Custom socket paths can be added explicitly:
 
 ```sh
